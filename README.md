@@ -89,7 +89,6 @@ flowchart TD
     style WA fill:#25D366,color:#fff
     style FM fill:#1A6B4A,color:#fff
 ```
-
 ---
 
 ## Tech Stack
@@ -109,50 +108,6 @@ flowchart TD
 | Region | asia-south1 (Mumbai) |
 
 ---
-
-## Project Structure
-
-```
-KisanAI/
-├── functions/
-│   ├── scraping-agent/          # Scrapes AMIS Punjab daily prices
-│   │   ├── main.py
-│   │   ├── scraper.py           # BeautifulSoup price extractor
-│   │   ├── shared/
-│   │   └── requirements.txt
-│   ├── analysis-agent/          # Groq AI trend analysis
-│   │   ├── main.py
-│   │   ├── shared/
-│   │   └── requirements.txt
-│   ├── alert-dispatcher/        # WhatsApp message sender
-│   │   ├── main.py
-│   │   ├── shared/
-│   │   └── requirements.txt
-│   └── registration-webhook/    # Inbound WhatsApp handler
-│       ├── main.py
-│       ├── shared/
-│       └── requirements.txt
-├── dashboard/                   # Streamlit NGO dashboard
-│   ├── app.py
-│   ├── Dockerfile
-│   └── requirements.txt
-├── shared/                      # Shared utilities
-│   ├── firestore_client.py
-│   ├── grok_client.py           # Groq API wrapper
-│   ├── whatsapp_client.py
-│   ├── pubsub_utils.py
-│   ├── secrets.py
-│   └── sms_client.py
-├── tests/
-│   ├── test_scraping.py
-│   ├── test_analysis.py
-│   └── test_dispatcher.py
-├── scripts/
-│   └── seed_farmers.py
-├── cloudbuild.yaml
-├── .env.example
-└── README.md
-```
 
 ---
 
@@ -188,47 +143,6 @@ sequenceDiagram
     WA->>FM: 🌾 Mandi Alert (SELL/WAIT)
     DP->>FS: log delivery status
 ```
-
----
-
-## Firestore Data Model
-
-```
-prices/
-  {crop}/
-    {city}/
-      {YYYY-MM-DD}
-        price_pkr_per_kg: float
-        unit: string
-        source_url: string
-        scraped_at: timestamp
-
-recommendations/
-  {crop}/
-    {city}/
-      {YYYY-MM-DD}
-        action: "SELL" | "WAIT"
-        reason: string (Roman Urdu)
-        confidence: float (0.0–1.0)
-        price_outlook: "UP" | "DOWN" | "STABLE"
-        model_used: string
-
-farmers/
-  {phone}
-    crop: string
-    city: string
-    active: boolean
-    alerts_received: int
-    registered_at: timestamp
-    last_alert_at: timestamp
-
-delivery_logs/
-  {messageId}
-    phone: string
-    status: string
-    timestamp: timestamp
-```
-
 ---
 
 ## Farmer Commands
@@ -294,162 +208,6 @@ gcloud services enable \
   cloudbuild.googleapis.com \
   eventarc.googleapis.com
 ```
-
-### 4. Create infrastructure
-
-```bash
-# Firestore database
-gcloud firestore databases create --location=asia-south1
-
-# Pub/Sub topics
-gcloud pubsub topics create scrape-trigger
-gcloud pubsub topics create prices-updated
-gcloud pubsub topics create analysis-done
-gcloud pubsub topics create dispatch-complete
-gcloud pubsub topics create retry-queue
-
-# Service account
-gcloud iam service-accounts create kisan-sa \
-  --display-name="Kisan AI Service Account"
-
-# Grant roles
-for ROLE in \
-  roles/datastore.user \
-  roles/pubsub.publisher \
-  roles/pubsub.subscriber \
-  roles/secretmanager.secretAccessor \
-  roles/run.invoker; do
-  gcloud projects add-iam-policy-binding YOUR_PROJECT \
-    --member="serviceAccount:kisan-sa@YOUR_PROJECT.iam.gserviceaccount.com" \
-    --role="$ROLE"
-done
-```
-
-### 5. Add secrets to Secret Manager
-
-```bash
-echo -n "your_groq_key" | gcloud secrets create GROK_API_KEY --data-file=-
-echo -n "your_whatsapp_token" | gcloud secrets create WHATSAPP_TOKEN --data-file=-
-echo -n "your_phone_number_id" | gcloud secrets create WHATSAPP_PHONE_NUMBER_ID --data-file=-
-echo -n "kisan-ai-webhook-2026" | gcloud secrets create WHATSAPP_WEBHOOK_VERIFY_TOKEN --data-file=-
-echo -n "your_password" | gcloud secrets create DASHBOARD_PASSWORD --data-file=-
-```
-
-### 6. Copy shared utilities into each function
-
-```bash
-for fn in scraping-agent analysis-agent alert-dispatcher registration-webhook; do
-  cp -r shared functions/$fn/
-done
-```
-
-### 7. Deploy Cloud Run Functions
-
-```bash
-# Scraping agent
-cd functions/scraping-agent
-gcloud functions deploy scraping-agent \
-  --gen2 --runtime=python311 --region=asia-south1 \
-  --trigger-topic=scrape-trigger \
-  --entry-point=handle_scrape_trigger \
-  --memory=1GB --timeout=540s --max-instances=10 \
-  --service-account=kisan-sa@YOUR_PROJECT.iam.gserviceaccount.com \
-  --set-secrets="GROK_API_KEY=GROK_API_KEY:latest"
-
-# Analysis agent
-cd ../analysis-agent
-gcloud functions deploy analysis-agent \
-  --gen2 --runtime=python311 --region=asia-south1 \
-  --trigger-topic=prices-updated \
-  --entry-point=handle_prices_updated \
-  --memory=512MB --timeout=120s --max-instances=20 \
-  --service-account=kisan-sa@YOUR_PROJECT.iam.gserviceaccount.com \
-  --set-secrets="GROK_API_KEY=GROK_API_KEY:latest"
-
-# Alert dispatcher
-cd ../alert-dispatcher
-gcloud functions deploy alert-dispatcher \
-  --gen2 --runtime=python311 --region=asia-south1 \
-  --trigger-topic=analysis-done \
-  --entry-point=handle_analysis_done \
-  --memory=256MB --timeout=300s --max-instances=20 \
-  --service-account=kisan-sa@YOUR_PROJECT.iam.gserviceaccount.com \
-  --set-secrets="WHATSAPP_TOKEN=WHATSAPP_TOKEN:latest,WHATSAPP_PHONE_NUMBER_ID=WHATSAPP_PHONE_NUMBER_ID:latest"
-
-# Registration webhook
-cd ../registration-webhook
-gcloud functions deploy registration-webhook \
-  --gen2 --runtime=python311 --region=asia-south1 \
-  --trigger-http --allow-unauthenticated \
-  --entry-point=handle_webhook \
-  --memory=256MB --timeout=30s --max-instances=20 \
-  --service-account=kisan-sa@YOUR_PROJECT.iam.gserviceaccount.com \
-  --set-secrets="WHATSAPP_TOKEN=WHATSAPP_TOKEN:latest,WHATSAPP_WEBHOOK_VERIFY_TOKEN=WHATSAPP_WEBHOOK_VERIFY_TOKEN:latest"
-```
-
-### 8. Deploy dashboard
-
-```bash
-cd ../../dashboard
-cp -r ../shared .
-gcloud run deploy kisan-dashboard \
-  --source=. --region=asia-south1 \
-  --allow-unauthenticated --memory=512Mi --cpu=1 \
-  --service-account=kisan-sa@YOUR_PROJECT.iam.gserviceaccount.com \
-  --set-secrets="DASHBOARD_PASSWORD=DASHBOARD_PASSWORD:latest"
-```
-
-### 9. Set up daily scheduler
-
-```bash
-gcloud scheduler jobs create pubsub daily-scrape-trigger \
-  --location=asia-south1 \
-  --schedule="0 1 * * *" \
-  --time-zone="UTC" \
-  --topic=scrape-trigger \
-  --message-body='{"crops":["wheat","tomato","onion","potato","mango","rice"],"cities":["Lahore","Karachi","Faisalabad","Multan","Rawalpindi"]}'
-```
-
-### 10. Register WhatsApp webhook
-
-In Meta Developer Console → WhatsApp → Configuration:
-- **Callback URL:** `https://REGION-PROJECT.cloudfunctions.net/registration-webhook`
-- **Verify Token:** value from `WHATSAPP_WEBHOOK_VERIFY_TOKEN` secret
-- **Subscribe to:** `messages`
-
----
-
-## Testing the Pipeline
-
-```bash
-# Trigger a manual scrape
-gcloud pubsub topics publish scrape-trigger \
-  --message='{"crops":["tomato"],"cities":["Lahore"],"date":"2026-05-02"}'
-
-# Check scraping logs
-gcloud functions logs read scraping-agent --gen2 --region=asia-south1 --limit=20
-
-# Check analysis logs
-gcloud functions logs read analysis-agent --gen2 --region=asia-south1 --limit=20
-
-# Inject a test recommendation (for testing alerts before 3 days of data)
-python3 -c "
-from google.cloud import firestore
-db = firestore.Client(project='YOUR_PROJECT')
-db.collection('recommendations').document('tomato').collection('Lahore').document('2026-05-02').set({
-    'action': 'SELL',
-    'reason': 'Aaj qeemat peak par hai. Kal girne ki umeed hai.',
-    'confidence': 0.85,
-    'price_outlook': 'DOWN'
-})
-print('Done')
-"
-
-# Trigger alert dispatcher
-gcloud pubsub topics publish analysis-done \
-  --message='{"crops":["tomato"],"cities":["Lahore"],"date":"2026-05-02"}'
-```
-
 ---
 
 ## Estimated Monthly Cost
@@ -494,17 +252,11 @@ Pull requests are welcome. For major changes, please open an issue first.
 5. Open a Pull Request
 
 ---
-
-## License
-
-MIT License — see [LICENSE](LICENSE) for details.
-
 ---
 
 ## Author
 
 **Kousar Saeed**
-Final Year CS Student — FAST-NUCES Karachi
 
 [GitHub](https://github.com/kousar-saeed) · [LinkedIn](https://linkedin.com/in/kousar-saeed) · [Google Skills](https://www.skills.google/public_profiles/4c911159-0d39-47fb-ad05-bd2733d921f5)
 
