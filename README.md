@@ -210,21 +210,6 @@ gcloud services enable \
 ```
 ---
 
-## Estimated Monthly Cost
-
-At 10,000 registered farmers:
-
-| Resource | Est. Cost (USD) |
-|---|---|
-| Cloud Run Functions | ~$2 |
-| Groq API (analysis) | ~$5 |
-| Firestore | ~$3 |
-| WhatsApp Business API | ~$90 |
-| Cloud Run (dashboard) | ~$5 |
-| **Total** | **~$105/month** |
-
----
-
 ## Built With
 
 This project was built as part of the **Google AI Seekho 2026** program.
